@@ -406,3 +406,206 @@ def run_laden(args, config: Config, client: ApiClient) -> CommandResult:
     return CommandResult(data=data, lines=lines)
 
 
+def _mw_round(value: float, digits: int) -> float:
+    return round(float(value), digits)
+
+
+def _int_round(value: float) -> int:
+    return int(round(float(value)))
+
+
+def run_prognose(args, config: Config, client: ApiClient) -> CommandResult:
+    interval_raw = str(args.intervall)
+    interval = interval_raw.strip().lower()
+    if interval not in ("15m", "1h"):
+        raise usage_error(
+            f"Ungültiger Wert für --intervall: {interval_raw!r}. "
+            "Erlaubte Werte: 15m, 1h.",
+            "Verwende --intervall 15m oder --intervall 1h.",
+        )
+    limit = _parse_int(args.limit, "--limit", 1) if args.limit is not None else None
+
+    datum = _parse_date_arg(args.datum, "--datum") if args.datum else None
+    von_dt = bis_dt = None
+    if args.von or args.bis:
+        if datum is not None:
+            raise usage_error(
+                "--datum kann nicht mit --von/--bis kombiniert werden.",
+                "Verwende entweder --datum oder --von/--bis.",
+            )
+        if args.von:
+            von_dt = _parse_iso_arg(args.von, "--von")
+        if args.bis:
+            bis_dt = _parse_iso_arg(args.bis, "--bis", end_of_day=True)
+        if von_dt is None:
+            bis_local = to_local(bis_dt)
+            von_dt = day_bounds(bis_local.date())[0]
+        if bis_dt is None:
+            bis_dt = day_bounds(to_local(von_dt).date())[1]
+        if bis_dt < von_dt:
+            raise usage_error(
+                "--bis darf nicht vor --von liegen.",
+                "Wähle ein --bis, das am oder nach --von liegt.",
+            )
+    else:
+        day = datum or config.heute
+        von_dt, bis_dt = day_bounds(day)
+
+    location = resolve_location(client, args.ort_oder_plz)
+    series = client.forecast(location.plz, von_dt, bis_dt)
+
+    load_map = dict(series.load)
+    ren_map = dict(series.renewable_energy)
+    res_map = dict(series.residual_load)
+    thr_map = dict(series.super_green_threshold)
+    stamps = sorted(load_map)
+    raw_points = []
+    for stamp in stamps:
+        if not (von_dt <= stamp <= bis_dt):
+            continue
+        if stamp not in ren_map or stamp not in res_map or stamp not in thr_map:
+            continue
+        raw_points.append(
+            {
+                "dt": to_local(stamp),
+                "load": load_map[stamp],
+                "ren": ren_map[stamp],
+                "res": res_map[stamp],
+                "thr": thr_map[stamp],
+            }
+        )
+
+    count = len(raw_points)
+    if count:
+        loads = [p["load"] for p in raw_points]
+        rens = [p["ren"] for p in raw_points]
+        ress = [p["res"] for p in raw_points]
+        thrs = [p["thr"] for p in raw_points]
+        min_load = min(loads)
+        max_load = max(loads)
+        avg_load = sum(loads) / count
+        avg_ren = sum(rens) / count
+        avg_res = sum(ress) / count
+        avg_thr = sum(thrs) / count
+        anteil = (sum(rens) / sum(loads) * 100.0) if sum(loads) else 0.0
+        summary = {
+            "netzlast": {
+                "min_mw": _mw_round(min_load, 1),
+                "max_mw": _mw_round(max_load, 1),
+                "avg_mw": _mw_round(avg_load, 1),
+            },
+            "erneuerbare": {
+                "avg_mw": _mw_round(avg_ren, 1),
+                "anteil_prozent": _mw_round(anteil, 1),
+            },
+            "residuallast": {"avg_mw": _mw_round(avg_res, 1)},
+            "supergruen_schwelle": {"avg_mw": _mw_round(avg_thr, 1)},
+            "anzahl_viertelstunden": count,
+        }
+    else:
+        min_load = max_load = avg_load = avg_ren = avg_res = avg_thr = anteil = 0.0
+        summary = {
+            "netzlast": {"min_mw": 0.0, "max_mw": 0.0, "avg_mw": 0.0},
+            "erneuerbare": {"avg_mw": 0.0, "anteil_prozent": 0.0},
+            "residuallast": {"avg_mw": 0.0},
+            "supergruen_schwelle": {"avg_mw": 0.0},
+            "anzahl_viertelstunden": 0,
+        }
+
+    if interval == "1h":
+        groups: dict[datetime, list[dict]] = {}
+        for point in raw_points:
+            hour = point["dt"].replace(minute=0, second=0, microsecond=0)
+            groups.setdefault(hour, []).append(point)
+        display = []
+        for hour in sorted(groups):
+            group = groups[hour]
+            n = len(group)
+            load = sum(p["load"] for p in group) / n
+            ren = sum(p["ren"] for p in group) / n
+            res = sum(p["res"] for p in group) / n
+            thr = sum(p["thr"] for p in group) / n
+            share = (ren / load * 100.0) if load else 0.0
+            display.append(
+                {
+                    "dt": hour,
+                    "load": load,
+                    "ren": ren,
+                    "res": res,
+                    "thr": thr,
+                    "anteil": share,
+                }
+            )
+        count_label = f"{len(display)} Stundenwerte"
+    else:
+        display = [
+            {
+                "dt": point["dt"],
+                "load": point["load"],
+                "ren": point["ren"],
+                "res": point["res"],
+                "thr": point["thr"],
+                "anteil": (
+                    point["ren"] / point["load"] * 100.0 if point["load"] else 0.0
+                ),
+            }
+            for point in raw_points
+        ]
+        count_label = f"{len(display)} Viertelstunden"
+
+    selected = display[:limit] if limit is not None else display
+
+    punkte = []
+    for point in selected:
+        punkte.append(
+            {
+                "zeit": point["dt"].isoformat(),
+                "netzlast_mw": _mw_round(point["load"], 3),
+                "erneuerbare_mw": _mw_round(point["ren"], 3),
+                "anteil_prozent": _mw_round(point["anteil"], 1),
+                "residuallast_mw": _mw_round(point["res"], 3),
+                "supergruen_schwelle_mw": _mw_round(point["thr"], 3),
+            }
+        )
+
+    data = {
+        "ort": location.name,
+        "plz": location.plz,
+        "zeitraum": {"von": von_dt.isoformat(), "bis": bis_dt.isoformat()},
+        "intervall": interval,
+        "zusammenfassung": summary,
+        "anzahl": len(selected),
+        "punkte": punkte,
+    }
+
+    lines = [_ort_line(location)]
+    if not raw_points:
+        lines.append("Keine Prognosedaten im gewählten Zeitraum.")
+    else:
+        first_dt = display[0]["dt"]
+        last_dt = display[-1]["dt"]
+        if to_local(first_dt).date() == to_local(last_dt).date():
+            span = f"{format_dt(first_dt)}–{to_local(last_dt).strftime('%H:%M')}"
+        else:
+            span = f"{format_dt(first_dt)}–{format_dt(last_dt)}"
+        lines.append(f"Zeitraum: {span} ({count_label})")
+        lines.append(
+            f"Netzlast: {_int_round(min_load)}–{_int_round(max_load)} MW "
+            f"(Ø {_int_round(avg_load)} MW)"
+        )
+        lines.append(
+            f"Erneuerbare: Ø {_int_round(avg_ren)} MW ({_int_round(anteil)} %)"
+        )
+        lines.append(f"Residuallast: Ø {_int_round(avg_res)} MW")
+        lines.append(f"Supergrün-Schwelle: Ø {_int_round(avg_thr)} MW")
+        for point in selected:
+            lines.append(
+                f"{format_dt(point['dt'])} | Netzlast {_int_round(point['load'])} MW "
+                f"| Erneuerbare {_int_round(point['ren'])} MW "
+                f"({_int_round(point['anteil'])} %) "
+                f"| Residuallast {_int_round(point['res'])} MW "
+                f"| Supergrün {_int_round(point['thr'])} MW"
+            )
+    return CommandResult(data=data, lines=lines)
+
+

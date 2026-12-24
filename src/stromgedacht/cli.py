@@ -11,6 +11,7 @@ from .client import ApiClient, load_config
 from .commands import (
     CommandResult,
     run_laden,
+    run_prognose,
     run_status,
     run_zeitfenster,
 )
@@ -89,6 +90,22 @@ def build_parser() -> argparse.ArgumentParser:
     laden.add_argument("--limit", default="10", metavar="N")
     _add_json_option(laden, suppressed=True)
 
+    prognose = sub.add_parser(
+        "prognose",
+        help="15-Minuten-Prognose anzeigen",
+        description=(
+            "Zeigt Netzlast, Erneuerbare, Residuallast und Supergrün-Schwelle "
+            "in MW samt Zusammenfassung."
+        ),
+    )
+    prognose.add_argument("ort_oder_plz", metavar="ORT_ODER_PLZ")
+    prognose.add_argument("--datum", default=None, metavar="JJJJ-MM-TT")
+    prognose.add_argument("--von", default=None, metavar="ISO")
+    prognose.add_argument("--bis", default=None, metavar="ISO")
+    prognose.add_argument("--intervall", default="15m", metavar="15m|1h")
+    prognose.add_argument("--limit", default=None, metavar="N")
+    _add_json_option(prognose, suppressed=True)
+
     return parser
 
 
@@ -153,6 +170,8 @@ def main(argv: list[str] | None = None) -> int:
                     result = run_zeitfenster(args, config, client)
                 elif args.command == "laden":
                     result = run_laden(args, config, client)
+                elif args.command == "prognose":
+                    result = run_prognose(args, config, client)
                 else:
                     raise usage_error(
                         f"Unbekanntes Unterkommando: {args.command!r}.",
