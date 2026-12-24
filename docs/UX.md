@@ -21,7 +21,6 @@ Der Ort wird als Name positional uebergeben und ueber OpenPLZ zuerst zur niedrig
 
 ```ux-session
 $ pipx install git+https://github.com/smlfg/stromgedacht-cli
-< stromgedacht
 $ stromgedacht status Heilbronn
 < Ort: Heilbronn (PLZ 74072)
 < Netzstatus: Grün (Normalbetrieb)
