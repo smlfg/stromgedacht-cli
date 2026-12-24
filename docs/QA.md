@@ -47,7 +47,7 @@
 | 35 | Strg+C während laufendem Request | `python3 scratch/qa/test_sigint.py` | Exit 130, Abbruchmeldung, kein Traceback | OK | `rc 130`, stderr JSON `typ: "abbruch", exit_code: 130` (scratch/qa/sigint.txt) |
 | 36 | State-Schreibfehler | `watch Heilbronn --state scratch/qa --reset`; `STROMGEDACHT_STATE_DIR=<datei> watch Heilbronn --reset` | Exit 2 mit Pfad-/Rechtehinweis, kein Traceback | OK | `State-Datei konnte nicht geschrieben werden...`; Exit 2 (scratch/qa/state_dir_as_file.log, state_env_as_file.log) |
 | 37 | Read-only und kein POST | Quellcode und Protokoll des Fake-Servers | ausschließlich GET, niemals `POST /v1/powerConsumption/current` | OK | `follow_redirects=False`, nur `client.get`; 9 Fake-Requests alle GET; Live-Aufrufe nur GET |
-| 38 | Testsuite | `scratch/venv/bin/pytest -q` | grün | OK | `117 passed, 4 warnings` (scratch/qa/pytest.txt) |
+| 38 | Testsuite | `scratch/venv/bin/pytest -q` | grün | OK (nach Fix 046fa35) | `119 passed` (scratch/qa/pytest.txt) |
 
 ## Zählung
 
