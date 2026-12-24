@@ -609,3 +609,171 @@ def run_prognose(args, config: Config, client: ApiClient) -> CommandResult:
     return CommandResult(data=data, lines=lines)
 
 
+def _state_path(state_arg: str | None) -> Path:
+    if state_arg:
+        return Path(state_arg)
+    env_dir = os.environ.get("STROMGEDACHT_STATE_DIR")
+    if env_dir:
+        base = Path(env_dir)
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        if xdg:
+            config_dir = Path(xdg)
+        else:
+            home = os.environ.get("HOME")
+            config_dir = (Path(home) if home else Path.home()) / ".config"
+        base = config_dir / "stromgedacht-cli"
+    return base / "watch.json"
+
+
+def _build_signature(plz: str, state: int, phases: list[Phase]) -> dict:
+    normalized = []
+    last_index = len(phases) - 1
+    for index, phase in enumerate(phases):
+        if index == last_index:
+            normalized.append({"state": phase.state, "bis": None})
+        else:
+            normalized.append(
+                {
+                    "state": phase.state,
+                    "bis": floor_15(phase.to_dt).isoformat(),
+                }
+            )
+    return {
+        "plz": plz,
+        "aktueller_status": state,
+        "phasen": normalized,
+    }
+
+
+def _load_state(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and "signatur" in data and isinstance(data["signatur"], dict):
+        return data["signatur"]
+    if isinstance(data, dict) and "aktueller_status" in data:
+        return data
+    return None
+
+
+def _save_state(path: Path, signature: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(
+        signature, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text + "\n")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def _compute_events(
+    old_sig: dict,
+    new_sig: dict,
+    phases: list[Phase],
+    target_code: int | None,
+) -> list[dict]:
+    events: list[dict] = []
+    old_current = old_sig.get("aktueller_status")
+    new_current = new_sig.get("aktueller_status")
+    if old_current != new_current:
+        if target_code is None or new_current == target_code:
+            events.append(
+                {
+                    "typ": "statuswechsel",
+                    "beschreibung": (
+                        f"Netzstatus wechselt von {status_name(old_current)} "
+                        f"auf {status_name(new_current)}."
+                    ),
+                    "von": old_current,
+                    "auf": new_current,
+                }
+            )
+    old_phasen = old_sig.get("phasen")
+    if not isinstance(old_phasen, list):
+        old_phasen = []
+    old_keys = {
+        (item.get("state"), item.get("bis"))
+        for item in old_phasen
+        if isinstance(item, dict)
+    }
+    watched = {target_code} if target_code is not None else {-1, 3, 4}
+    for norm, phase in zip(new_sig.get("phasen", []), phases):
+        key = (norm.get("state"), norm.get("bis"))
+        if key not in old_keys and norm.get("state") in watched:
+            events.append(
+                {
+                    "typ": "neues_fenster",
+                    "beschreibung": (
+                        f"Neues {status_name(norm['state'])}-Zeitfenster: "
+                        f"{format_dt(phase.from_dt)}–{format_dt(phase.to_dt)}."
+                    ),
+                    "state": norm["state"],
+                    "status": status_name(norm["state"]),
+                    "von": phase.from_dt.isoformat(),
+                    "bis": phase.to_dt.isoformat(),
+                }
+            )
+    if target_code is not None and new_current == target_code and old_current != target_code:
+        events.append(
+            {
+                "typ": "ziel_aktiv",
+                "beschreibung": f"Zielstatus {status_name(target_code)} ist aktiv.",
+                "state": target_code,
+            }
+        )
+    return events
+
+
+def run_watch(args, config: Config, client: ApiClient) -> CommandResult:
+    stunden = _parse_int(args.stunden, "--stunden", 1)
+    target_code = None
+    target_label = None
+    if args.ziel is not None:
+        target_code, target_label = _parse_target(args.ziel)
+
+    location = resolve_location(client, args.ort_oder_plz)
+    state = client.now(location.plz, 0)
+    phases = client.states_relative(location.plz, 0, stunden)
+    signature = _build_signature(location.plz, state, phases)
+
+    path = _state_path(args.state)
+    old_signature = _load_state(path) if path.exists() else None
+    baseline = old_signature is None or bool(args.reset)
+    if baseline:
+        _save_state(path, signature)
+        events: list[dict] = []
+        geaendert = False
+    else:
+        events = _compute_events(old_signature, signature, phases, target_code)
+        _save_state(path, signature)
+        geaendert = bool(events)
+
+    info = status_object(state)
+    data = {
+        "ort": location.name,
+        "plz": location.plz,
+        "ziel": target_label,
+        "status": info,
+        "geaendert": geaendert,
+        "anzahl": len(events),
+        "ereignisse": events,
+    }
+    lines = [
+        _ort_line(location),
+        f"Netzstatus: {info['name']} ({info['beschreibung']})",
+    ]
+    if baseline:
+        lines.append("Überwachung gespeichert.")
+    elif events:
+        lines.append("Änderung erkannt:")
+        for event in events:
+            lines.append(f"- {event['beschreibung']}")
+    else:
+        lines.append("Keine Änderungen.")
+    return CommandResult(data=data, lines=lines)

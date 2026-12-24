@@ -13,6 +13,7 @@ from .commands import (
     run_laden,
     run_prognose,
     run_status,
+    run_watch,
     run_zeitfenster,
 )
 from .errors import AppError, abort_error, error_payload, usage_error
@@ -106,6 +107,21 @@ def build_parser() -> argparse.ArgumentParser:
     prognose.add_argument("--limit", default=None, metavar="N")
     _add_json_option(prognose, suppressed=True)
 
+    watch = sub.add_parser(
+        "watch",
+        help="Statuswechsel und neue Zeitfenster überwachen",
+        description=(
+            "Speichert eine stabile Signatur und meldet Statuswechsel sowie "
+            "neue Supergrün-, Orange- oder Rot-Fenster."
+        ),
+    )
+    watch.add_argument("ort_oder_plz", metavar="ORT_ODER_PLZ")
+    watch.add_argument("--stunden", default="48", metavar="N")
+    watch.add_argument("--ziel", default=None, metavar="supergruen|orange|rot")
+    watch.add_argument("--state", default=None, metavar="PFAD")
+    watch.add_argument("--reset", action="store_true")
+    _add_json_option(watch, suppressed=True)
+
     return parser
 
 
@@ -172,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
                     result = run_laden(args, config, client)
                 elif args.command == "prognose":
                     result = run_prognose(args, config, client)
+                elif args.command == "watch":
+                    result = run_watch(args, config, client)
                 else:
                     raise usage_error(
                         f"Unbekanntes Unterkommando: {args.command!r}.",
