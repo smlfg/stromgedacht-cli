@@ -11,6 +11,7 @@ from .client import ApiClient, load_config
 from .commands import (
     CommandResult,
     run_status,
+    run_zeitfenster,
 )
 from .errors import AppError, abort_error, error_payload, usage_error
 
@@ -55,6 +56,20 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("ort_oder_plz", metavar="ORT_ODER_PLZ")
     status.add_argument("--in-stunden", dest="in_stunden", default="0", metavar="N")
     _add_json_option(status, suppressed=True)
+
+    zeitfenster = sub.add_parser(
+        "zeitfenster",
+        help="Geplante Netzstatus-Zeitfenster anzeigen",
+        description="Listet geplante Zeitfenster (Supergrün, Grün, Orange, Rot).",
+    )
+    zeitfenster.add_argument("ort_oder_plz", metavar="ORT_ODER_PLZ")
+    zeitfenster.add_argument("--stunden", default="48", metavar="N")
+    zeitfenster.add_argument("--vergangenheit", default="0", metavar="N")
+    zeitfenster.add_argument("--von", default=None, metavar="JJJJ-MM-TT")
+    zeitfenster.add_argument("--bis", default=None, metavar="JJJJ-MM-TT")
+    zeitfenster.add_argument("--status", default=None)
+    zeitfenster.add_argument("--limit", default="20", metavar="N")
+    _add_json_option(zeitfenster, suppressed=True)
 
     return parser
 
@@ -116,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
             with ApiClient(config) as client:
                 if args.command == "status":
                     result = run_status(args, config, client)
+                elif args.command == "zeitfenster":
+                    result = run_zeitfenster(args, config, client)
                 else:
                     raise usage_error(
                         f"Unbekanntes Unterkommando: {args.command!r}.",

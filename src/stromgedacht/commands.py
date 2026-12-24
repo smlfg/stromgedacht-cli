@@ -213,3 +213,134 @@ def run_status(args, config: Config, client: ApiClient) -> CommandResult:
     return CommandResult(data=data, lines=lines)
 
 
+def _relative_zeitraum(phases: list[Phase], stunden: int) -> tuple[datetime, datetime]:
+    if phases:
+        return phases[0].from_dt, phases[-1].to_dt
+    now = datetime.now(TZ)
+    return now, now + timedelta(hours=stunden)
+
+
+def _fetch_relative(
+    client: ApiClient,
+    plz: str,
+    hours_past: int,
+    hours_future: int,
+    predicate,
+    limit: int,
+) -> tuple[list[Window], tuple[datetime, datetime]]:
+    phases = client.states_relative(plz, hours_past, hours_future)
+    zeitraum = _relative_zeitraum(phases, hours_future)
+    windows: list[Window] = []
+    for phase in phases:
+        window = Window(phase.from_dt, phase.to_dt, phase.state)
+        if predicate(window):
+            windows.append(window)
+            if len(windows) >= limit:
+                break
+    return windows, zeitraum
+
+
+def _fetch_by_days(
+    client: ApiClient,
+    plz: str,
+    start_day: date,
+    end_day: date,
+    predicate,
+    limit: int,
+) -> tuple[list[Window], tuple[datetime, datetime]]:
+    if end_day < start_day:
+        raise usage_error(
+            "--bis darf nicht vor --von liegen.",
+            "Wähle ein --bis-Datum, das am oder nach --von liegt.",
+        )
+    z_von, _ = day_bounds(start_day)
+    _, z_bis = day_bounds(end_day)
+    windows: list[Window] = []
+    day = start_day
+    while day <= end_day and len(windows) < limit:
+        start_dt, end_dt = day_bounds(day)
+        phases = client.states(plz, start_dt, end_dt)
+        for phase in phases:
+            window = Window(phase.from_dt, phase.to_dt, phase.state)
+            if predicate(window):
+                windows.append(window)
+                if len(windows) >= limit:
+                    break
+        day = add_days(day, 1)
+    return windows, (z_von, z_bis)
+
+
+def _fetch_windows(
+    client: ApiClient,
+    location: Location,
+    config: Config,
+    *,
+    stunden: int,
+    vergangenheit: int,
+    von_date: date | None,
+    bis_date: date | None,
+    predicate,
+    limit: int,
+) -> tuple[list[Window], tuple[datetime, datetime]]:
+    if von_date is not None or bis_date is not None:
+        start_day = von_date or config.heute
+        end_day = bis_date or start_day
+        return _fetch_by_days(client, location.plz, start_day, end_day, predicate, limit)
+    return _fetch_relative(
+        client, location.plz, vergangenheit, stunden, predicate, limit
+    )
+
+
+def run_zeitfenster(args, config: Config, client: ApiClient) -> CommandResult:
+    stunden = _parse_int(args.stunden, "--stunden", 1)
+    vergangenheit = _parse_int(args.vergangenheit, "--vergangenheit", 0)
+    limit = _parse_int(args.limit, "--limit", 1)
+    status_code = None
+    status_label = None
+    if args.status is not None:
+        status_code, status_label = _parse_status_filter(args.status)
+    von_date = _parse_date_arg(args.von, "--von") if args.von else None
+    bis_date = _parse_date_arg(args.bis, "--bis") if args.bis else None
+    if von_date and bis_date and bis_date < von_date:
+        raise usage_error(
+            "--bis darf nicht vor --von liegen.",
+            "Wähle ein --bis-Datum, das am oder nach --von liegt.",
+        )
+
+    location = resolve_location(client, args.ort_oder_plz)
+
+    def predicate(window: Window) -> bool:
+        return status_code is None or window.state == status_code
+
+    windows, (z_von, z_bis) = _fetch_windows(
+        client,
+        location,
+        config,
+        stunden=stunden,
+        vergangenheit=vergangenheit,
+        von_date=von_date,
+        bis_date=bis_date,
+        predicate=predicate,
+        limit=limit,
+    )
+
+    data = {
+        "ort": location.name,
+        "plz": location.plz,
+        "zeitraum": {"von": z_von.isoformat(), "bis": z_bis.isoformat()},
+        "filter": {"status": status_label},
+        "anzahl": len(windows),
+        "fenster": [window.to_dict() for window in windows],
+    }
+    lines = [_ort_line(location)]
+    if not windows:
+        line = "Keine Zeitfenster im gewählten Zeitraum."
+        if status_label is not None:
+            line += f" (Filter: {status_label})"
+        lines.append(line)
+    else:
+        for index, window in enumerate(windows, start=1):
+            lines.append(window.line(index))
+    return CommandResult(data=data, lines=lines)
+
+
