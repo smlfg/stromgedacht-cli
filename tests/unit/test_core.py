@@ -205,6 +205,36 @@ def test_client_http_400_meldungen():
     assert "heutige" in exc.value.next_step
 
 
+def test_client_http_400_validation_errors_2_tage():
+    def handler_states(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            400,
+            json={
+                "type": "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+                "title": "One or more validation errors occurred.",
+                "status": 400,
+                "errors": {
+                    "to": [
+                        "The provided field to must be no more than 2 days "
+                        "in the future (2026-12-26T23:59:59+01:00)."
+                    ]
+                },
+            },
+        )
+
+    with ApiClient(_config(), transport=httpx.MockTransport(handler_states)) as client:
+        with pytest.raises(AppError) as exc:
+            client.states(
+                "70173",
+                datetime(2026, 12, 27, 0, 0, tzinfo=TZ),
+                datetime(2026, 12, 28, 23, 59, tzinfo=TZ),
+            )
+    assert exc.value.exit_code == 1
+    assert "2 Tage" in exc.value.message
+    assert "--bis" in exc.value.next_step
+    assert "One or more validation" not in exc.value.message
+
+
 def test_ortsauflösung_mit_mock():
     tuebingen = json.loads(
         (REPO / "tests/fixtures/acceptance/openplz_tuebingen.json").read_text(encoding="utf-8")

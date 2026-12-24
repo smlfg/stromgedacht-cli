@@ -164,6 +164,12 @@ def _error_detail_from_body(resp: httpx.Response) -> str:
         except ValueError:
             data = None
         if isinstance(data, dict):
+            errors = data.get("errors")
+            if isinstance(errors, dict) and errors:
+                return "; ".join(
+                    f"{key}: {_hint_text(value)}"
+                    for key, value in errors.items()
+                )
             for key in ("message", "detail", "title", "error", "hinweis"):
                 value = data.get(key)
                 if value:
