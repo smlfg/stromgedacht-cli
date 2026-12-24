@@ -235,6 +235,11 @@ def test_client_http_400_validation_errors_2_tage():
     assert "One or more validation" not in exc.value.message
 
 
+def test_pytest_sammelt_nur_tests():
+    text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'testpaths = ["tests"]' in text
+
+
 def test_ortsauflösung_mit_mock():
     tuebingen = json.loads(
         (REPO / "tests/fixtures/acceptance/openplz_tuebingen.json").read_text(encoding="utf-8")
