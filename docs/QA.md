@@ -35,7 +35,7 @@
 | 23 | Unbekannter Ort und ungültige PLZ | `status Nirgendwohausen`; `status 1234` | Exit 1 mit nächstem Schritt | OK | `Ort nicht gefunden...`; `COMMAND_EXIT_CODE="1"` (scratch/qa/ort_unbekannt.log, plz_4digits.log) |
 | 24 | Prognose Folgetag vor 18 Uhr | `prognose Stuttgart --datum 2026-12-25` | Exit 1, Hinweis auf 18:00 Uhr deutscher Zeit und nächsten Schritt | OK | `Die Prognose für den Folgetag ist erst ab etwa 18:00 Uhr deutscher Zeit verfügbar.`; Exit 1 (scratch/qa/prog_folgetag.log) |
 | 25 | Prognose mehr als 1 Tag voraus | `prognose Stuttgart --datum 2026-12-26` | Exit 1, Hinweis auf maximal 1 Tag | OK | `Die Prognose ist nur bis maximal 1 Tag in die Zukunft verfügbar.`; Exit 1 (scratch/qa/prog_zu_weit.log) |
-| 26 | Zeitfenster mehr als 2 Tage voraus | `zeitfenster Stuttgart --von 2026-12-27 --bis 2026-12-28` | Exit 1 mit verständlicher Meldung des 2-Tage-Limits | FAIL | `Die Quelle hat die Anfrage abgelehnt (HTTP 400): One or more validation errors occurred..`; API liefert `errors.to: "The provided field to must be no more than 2 days in the future"` (scratch/qa/zeit_zukunft.log, api_states_2day_400.json) |
+| 26 | Zeitfenster mehr als 2 Tage voraus | `zeitfenster Stuttgart --von 2026-12-27 --bis 2026-12-28` | Exit 1 mit verständlicher Meldung des 2-Tage-Limits | OK (nach Fix 8f8f52f) | `Fehler: Zeitfenster sind nur bis maximal 2 Tage in der Zukunft verfügbar.` + `Nächster Schritt: Setze --bis auf höchstens 2 Tage in der Zukunft oder nutze --stunden.`; `COMMAND_EXIT_CODE="1"` (scratch/qa/zeit_zukunft.log, api_states_2day_400.json) |
 | 27 | Laden ohne Treffer | `laden Heilbronn --stunden 48 --min-dauer-min 10000`; zusätzlich mit `--auch-gruen` und mit `--json` | Exit 0, klare Meldung mit Tipp, JSON `anzahl: 0` und `hinweis` | OK | `Keine Supergrün-Zeitfenster im gewählten Zeitraum.`; JSON `"anzahl": 0, "hinweis": ...` (scratch/qa/laden_leer*.log) |
 | 28 | Zeitfenster mit leerem Filterergebnis | `zeitfenster Heilbronn --stunden 48 --status rot` | Exit 0, Meldung mit Filterhinweis | OK | `Keine Zeitfenster im gewählten Zeitraum. (Filter: rot)` (scratch/qa/zeit_leer.log) |
 | 29 | Ungültige Filter- und Argumentwerte | `--status gelb`; `--intervall 5m`; `--ziel gelb`; `--datum 24.12.2026`; `--limit 0`; `--in-stunden -1`; `--datum` mit `--von` | Exit 2 mit erlaubten Werten/Format und nächstem Schritt, kein Traceback | OK | `Erlaubte Werte: supergruen, gruen, orange, rot.`; `COMMAND_EXIT_CODE="2"` (scratch/qa/filter_ungueltig.log, bad_*.log, prog_kombi.log) |
@@ -51,11 +51,11 @@
 
 ## Zählung
 
-- Zählung: 37/38 OK, 1 FAIL.
+- Zählung: 38/38 OK, 0 offene FAILs.
 
 ## Offene FAILs
 
-- FAIL Nr. 26: Zeitfenster mehr als 2 Tage in der Zukunft (`zeitfenster Stuttgart --von 2026-12-27 --bis 2026-12-28`) liefert Exit 1, aber nur die generische Meldung `Die Quelle hat die Anfrage abgelehnt (HTTP 400): One or more validation errors occurred..` statt einer verständlichen Meldung des 2-Tage-Limits. Die API-ProblemDetails enthalten den Hinweis in `errors.to` (`"The provided field to must be no more than 2 days in the future (2026-12-26T23:59:59+01:00)."`), der von der Fehlerextraktion nicht ausgewertet wird. Belege: `scratch/qa/zeit_zukunft.log`, `scratch/qa/api_states_2day_400.json`. Filed in `scratch/QA-FAILS.md`; nicht im QA-Schritt gefixt.
+- Keine. (zuvor 1 FAILs, behoben in 8f8f52f; Nachprüfung live: `Fehler: Zeitfenster sind nur bis maximal 2 Tage in der Zukunft verfügbar.`, Exit 1, Beleg `scratch/qa/zeit_zukunft.log`)
 
 ## Hinweise
 
