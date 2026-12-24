@@ -10,6 +10,7 @@ from . import __version__
 from .client import ApiClient, load_config
 from .commands import (
     CommandResult,
+    run_laden,
     run_status,
     run_zeitfenster,
 )
@@ -70,6 +71,23 @@ def build_parser() -> argparse.ArgumentParser:
     zeitfenster.add_argument("--status", default=None)
     zeitfenster.add_argument("--limit", default="20", metavar="N")
     _add_json_option(zeitfenster, suppressed=True)
+
+    laden = sub.add_parser(
+        "laden",
+        help="Beste Zeitfenster zum Laden/Verbrauchen finden",
+        description=(
+            "Findet die besten Supergrün-Zeitfenster für E-Auto, Waschmaschine "
+            "oder Wärmepumpe, optional auch Grün."
+        ),
+    )
+    laden.add_argument("ort_oder_plz", metavar="ORT_ODER_PLZ")
+    laden.add_argument("--stunden", default="48", metavar="N")
+    laden.add_argument("--von", default=None, metavar="JJJJ-MM-TT")
+    laden.add_argument("--bis", default=None, metavar="JJJJ-MM-TT")
+    laden.add_argument("--min-dauer-min", dest="min_dauer_min", default="0", metavar="M")
+    laden.add_argument("--auch-gruen", dest="auch_gruen", action="store_true")
+    laden.add_argument("--limit", default="10", metavar="N")
+    _add_json_option(laden, suppressed=True)
 
     return parser
 
@@ -133,6 +151,8 @@ def main(argv: list[str] | None = None) -> int:
                     result = run_status(args, config, client)
                 elif args.command == "zeitfenster":
                     result = run_zeitfenster(args, config, client)
+                elif args.command == "laden":
+                    result = run_laden(args, config, client)
                 else:
                     raise usage_error(
                         f"Unbekanntes Unterkommando: {args.command!r}.",

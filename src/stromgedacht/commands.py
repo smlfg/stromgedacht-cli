@@ -344,3 +344,65 @@ def run_zeitfenster(args, config: Config, client: ApiClient) -> CommandResult:
     return CommandResult(data=data, lines=lines)
 
 
+def run_laden(args, config: Config, client: ApiClient) -> CommandResult:
+    stunden = _parse_int(args.stunden, "--stunden", 1)
+    min_dauer = _parse_int(args.min_dauer_min, "--min-dauer-min", 0)
+    limit = _parse_int(args.limit, "--limit", 1)
+    auch_gruen = bool(args.auch_gruen)
+    von_date = _parse_date_arg(args.von, "--von") if args.von else None
+    bis_date = _parse_date_arg(args.bis, "--bis") if args.bis else None
+    if von_date and bis_date and bis_date < von_date:
+        raise usage_error(
+            "--bis darf nicht vor --von liegen.",
+            "Wähle ein --bis-Datum, das am oder nach --von liegt.",
+        )
+
+    location = resolve_location(client, args.ort_oder_plz)
+    allowed = {1, -1} if auch_gruen else {-1}
+
+    def predicate(window: Window) -> bool:
+        return window.state in allowed and window.dauer_min >= min_dauer
+
+    windows, (z_von, z_bis) = _fetch_windows(
+        client,
+        location,
+        config,
+        stunden=stunden,
+        vergangenheit=0,
+        von_date=von_date,
+        bis_date=bis_date,
+        predicate=predicate,
+        limit=limit,
+    )
+
+    data = {
+        "ort": location.name,
+        "plz": location.plz,
+        "zeitraum": {"von": z_von.isoformat(), "bis": z_bis.isoformat()},
+        "filter": {"status": None},
+        "mindestdauer_min": min_dauer,
+        "auch_gruen": auch_gruen,
+        "anzahl": len(windows),
+        "fenster": [window.to_dict() for window in windows],
+    }
+    lines = [_ort_line(location)]
+    if not windows:
+        if auch_gruen:
+            message = "Keine Supergrün- oder Grün-Zeitfenster im gewählten Zeitraum."
+            tipp = "Tipp: --stunden erhöhen oder --min-dauer-min verringern."
+        else:
+            message = "Keine Supergrün-Zeitfenster im gewählten Zeitraum."
+            tipp = "Tipp: --auch-gruen aktivieren oder --stunden erhöhen."
+        lines.append(message)
+        lines.append(tipp)
+        data["hinweis"] = f"{message} {tipp}"
+    else:
+        label = "Supergrün/Grün" if auch_gruen else "Supergrün"
+        lines.append(
+            f"Beste Zeitfenster für {label} (mindestens {min_dauer} min):"
+        )
+        for index, window in enumerate(windows, start=1):
+            lines.append(window.line(index))
+    return CommandResult(data=data, lines=lines)
+
+
