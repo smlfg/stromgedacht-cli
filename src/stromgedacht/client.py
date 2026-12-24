@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from urllib.parse import urlsplit
@@ -210,8 +211,10 @@ class ApiClient:
             )
         if status == 400:
             if "no data is available for the specified zip code" in low:
+                match = re.search(r"\((\d{5})\)", detail)
+                plz_part = f" {match.group(1)}" if match else ""
                 raise not_found_error(
-                    "Für die angefragte PLZ sind keine Daten verfügbar (HTTP 400). "
+                    f"Für die PLZ{plz_part} sind keine Daten verfügbar (HTTP 400). "
                     "StromGedacht gilt nur für Baden-Württemberg (TransnetBW).",
                     "Prüfe die Postleitzahl oder gib einen Ort in Baden-Württemberg an "
                     "(z. B. stromgedacht status Heilbronn).",
@@ -376,6 +379,14 @@ class ApiClient:
                     _raise_hint_or_schema({})
                 points.append((stamp, value))
             parsed[key] = points
+        lengths = [len(parsed[key]) for key in FORECAST_KEYS]
+        if any(lengths) and not all(lengths):
+            _raise_hint_or_schema({})
+        if all(lengths):
+            base_stamps = {stamp for stamp, _ in parsed["load"]}
+            for key in FORECAST_KEYS[1:]:
+                if {stamp for stamp, _ in parsed[key]} != base_stamps:
+                    _raise_hint_or_schema({})
         return ForecastSeries(
             load=parsed["load"],
             renewable_energy=parsed["renewableEnergy"],

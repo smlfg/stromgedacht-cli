@@ -387,11 +387,11 @@ def run_laden(args, config: Config, client: ApiClient) -> CommandResult:
     }
     lines = [_ort_line(location)]
     if not windows:
+        message = "Keine Supergrün-Zeitfenster im gewählten Zeitraum."
         if auch_gruen:
-            message = "Keine Supergrün- oder Grün-Zeitfenster im gewählten Zeitraum."
+            message += " Auch mit Grün wurden keine passenden Fenster gefunden."
             tipp = "Tipp: --stunden erhöhen oder --min-dauer-min verringern."
         else:
-            message = "Keine Supergrün-Zeitfenster im gewählten Zeitraum."
             tipp = "Tipp: --auch-gruen aktivieren oder --stunden erhöhen."
         lines.append(message)
         lines.append(tipp)
@@ -659,17 +659,25 @@ def _load_state(path: Path) -> dict | None:
 
 
 def _save_state(path: Path, signature: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(
         signature, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     )
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text + "\n")
     try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except OSError as exc:
+        raise usage_error(
+            f"State-Datei konnte nicht geschrieben werden ({path}): "
+            f"{type(exc).__name__}.",
+            "Prüfe den Pfad und die Schreibrechte für --state oder "
+            "STROMGEDACHT_STATE_DIR.",
+        )
 
 
 def _compute_events(
