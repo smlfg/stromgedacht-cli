@@ -143,6 +143,16 @@ python3 tests/harness/ux_session.py .
 
 Regeln und Workflow: `scratch/ref/AGENTS.md`, `scratch/ref/WORKFLOW.md`.
 
+## Verifikation
+
+Offline-Gate (pytest acceptance/harness, pii_guard), JSON-Verdict auf stdout:
+
+```bash
+python3 scripts/verify_gate.py
+```
+
+Git-Hook aktivieren: `git config core.hooksPath .githooks`
+
 ## Lizenz
 
 MIT – siehe [`LICENSE`](LICENSE), Copyright smlfg.
