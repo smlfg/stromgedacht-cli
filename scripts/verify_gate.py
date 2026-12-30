@@ -202,7 +202,7 @@ def git_head(repo: Path) -> str | None:
 
 def git_porcelain(repo: Path) -> str | None:
     try:
-        proc = run_git(repo, "status", "--porcelain")
+        proc = run_git(repo, "status", "--porcelain", "--untracked-files=all")
     except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0:
@@ -255,20 +255,39 @@ def worktree_fingerprint(repo: Path) -> str | None:
     return hasher.hexdigest()
 
 
+def process_group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def terminate_process_group(proc: subprocess.Popen[str]) -> None:
-    if proc.pid is None:
+    """Stop the whole session, including descendants that ignore SIGTERM.
+
+    Waiting only on the group leader is not enough: pytest can exit while a
+    child that ignored SIGTERM is still running.
+    """
+    pgid = proc.pid
+    if pgid is None:
         return
     try:
-        os.killpg(proc.pid, signal.SIGTERM)
+        os.killpg(pgid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError, OSError):
         proc.terminate()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        leader_done = proc.poll() is not None
+        if leader_done and not process_group_alive(pgid):
+            return
+        time.sleep(0.05)
     try:
-        proc.wait(timeout=5)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
+        os.killpg(pgid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError, OSError):
         proc.kill()
     try:
@@ -703,7 +722,18 @@ def run_worktree_identity(
             verdict = UNKNOWN
         reasons.append("git status --porcelain could not be read")
     else:
-        dirty = bool(porcelain_before.strip() or porcelain_after.strip())
+        untracked_before = _git_listed_files(
+            repo, "ls-files", "-z", "--others", "--exclude-standard"
+        )
+        untracked_after = _git_listed_files(
+            repo, "ls-files", "-z", "--others", "--exclude-standard"
+        )
+        dirty = bool(
+            porcelain_before.strip()
+            or porcelain_after.strip()
+            or untracked_before
+            or untracked_after
+        )
         if porcelain_before != porcelain_after:
             verdict = FAIL
             reasons.append("worktree changed during the run")

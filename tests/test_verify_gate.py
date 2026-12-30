@@ -324,3 +324,88 @@ def test_timeout_kills_test_descendants(tmp_path: Path) -> None:
     time.sleep(1.0)
     second = marker.read_text(encoding="utf-8") if marker.exists() else ""
     assert first == second
+
+
+def test_timeout_kills_sigterm_ignoring_descendants(tmp_path: Path) -> None:
+    gate = load_gate_module()
+    marker = tmp_path / "stubborn-child-writes.txt"
+    child = (
+        "import signal, time\n"
+        "from pathlib import Path\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"marker = Path({str(marker)!r})\n"
+        "while True:\n"
+        "    marker.write_text(str(time.time()), encoding='utf-8')\n"
+        "    time.sleep(0.1)\n"
+    )
+    acceptance = write_pytest_dir(
+        tmp_path / "acceptance",
+        "import subprocess, sys, time\n"
+        "def test_hang():\n"
+        f"    subprocess.Popen([sys.executable, '-c', {child!r}])\n"
+        "    time.sleep(30)\n",
+    )
+    record = gate.run_pytest_check(
+        REPO,
+        "acceptance_tests",
+        acceptance,
+        timeout=2,
+    )
+    assert record["verdict"] == "UNKNOWN", record
+    assert "timed out" in record["detail"]
+    deadline = time.time() + 2
+    while time.time() < deadline and not marker.exists():
+        time.sleep(0.05)
+    first = marker.read_text(encoding="utf-8") if marker.exists() else ""
+    time.sleep(1.0)
+    second = marker.read_text(encoding="utf-8") if marker.exists() else ""
+    assert first == second
+
+
+def test_require_clean_sees_untracked_files_when_status_hides_them(
+    tmp_path: Path,
+) -> None:
+    gate = load_gate_module()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "gate@example.test"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "gate"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "status.showUntrackedFiles", "no"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    tracked = repo / "product.py"
+    tracked.write_text("value = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "product.py"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "init"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    (repo / "untracked.py").write_text("value = 2\n", encoding="utf-8")
+    porcelain = gate.git_porcelain(repo)
+    assert porcelain is not None
+    assert "untracked.py" in porcelain
+    identity = gate.run_worktree_identity(
+        repo,
+        head_before=gate.git_head(repo),
+        porcelain_before=porcelain,
+        fingerprint_before=gate.worktree_fingerprint(repo),
+        require_clean=True,
+    )
+    assert identity["verdict"] == "FAIL"
+    assert "require-clean" in identity["detail"]
